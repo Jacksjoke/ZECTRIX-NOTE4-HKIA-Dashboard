@@ -44,6 +44,11 @@ static char weather_etag[WEATHER_SERIES_COUNT][64];
 
 enum { HAS_IP = 1, DISCONNECTED = 2, STA_STARTED = 4 };
 enum { WEATHER_MAX_BYTES = 32768, READ_BUF_BYTES = 4096 };
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+static const char *USER_AGENT = "NOTE4-HKG/3.0";
+#else
+static const char *USER_AGENT = "NOTE4C-HKG/3.0";
+#endif
 static const char *TAG = "HKG";
 
 static void *psram_alloc(size_t n, bool zero) {
@@ -828,7 +833,7 @@ const char *network_fetch(enum board b, struct schedule *out) {
             .user_data = &meta,
             .timeout_ms = 10000,
             .buffer_size = 4096,
-            .user_agent = "NOTE4C-HKG/3.0",
+            .user_agent = USER_AGENT,
         };
         esp_http_client_handle_t h = esp_http_client_init(&config);
         if (!h) { result = "HTTP MEMORY LOW"; break; }
@@ -930,7 +935,7 @@ const char *network_weather(struct airport_weather *out) {
             .timeout_ms = 10000,
             .buffer_size = 4096,
             .keep_alive_enable = true,
-            .user_agent = "NOTE4C-HKG/3.0",
+            .user_agent = USER_AGENT,
         };
         h = esp_http_client_init(&config);
         if (h) esp_http_client_set_header(h, "Accept-Encoding", "gzip");

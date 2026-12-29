@@ -10,3 +10,5 @@ void note4c_power_off(void);      // Release battery power latch after panel is 
 bool note4c_pressed(enum button button);
 void note4c_wait_button_press(void); // Block (allowing light sleep) until any button is pressed.
 bool note4c_show(const uint8_t *frame);
+bool note4c_show_update(const uint8_t *frame, const uint8_t *prev, bool full_refresh);
+bool note4c_frame_differs(const uint8_t *a, const uint8_t *b);

@@ -7,15 +7,22 @@
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <limits.h>
+#include <string.h>
 
 enum { POWER_HOLD=17, PANEL_POWER=6, BUSY=8, RESET=9, DC=10, CS=11, CLK=12, MOSI=13 };
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+enum { POWER_LED=3, NFC_POWER=21, AUDIO_POWER=42, AUDIO_PA=46 };
+enum { FRAME_CHUNK = 10 * (SCREEN_W / 4), BUSY_TIMEOUT_MS = 15000 };
+#else
 enum { FRAME_CHUNK = 10 * (SCREEN_W / 4), BUSY_TIMEOUT_MS = 45000 };
+#endif
 static const enum button all_buttons[] = { BTN_FRONT, BTN_DOWN, BTN_UP };
 
 static spi_device_handle_t spi;
@@ -132,6 +139,20 @@ void note4c_init(void) {
     ESP_ERROR_CHECK(gpio_config(&pwr));
     gpio_set_level(PANEL_POWER, 0);
 
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    // Power down unused NOTE4 peripherals (LED is active-low; audio/PA/NFC are active-high)
+    // and hold their states across automatic light sleep to minimize battery drain.
+    const gpio_num_t idle_pins[] = { POWER_LED, NFC_POWER, AUDIO_POWER, AUDIO_PA };
+    for (unsigned i = 0; i < sizeof(idle_pins) / sizeof(idle_pins[0]); ++i) {
+        gpio_hold_dis(idle_pins[i]);
+        gpio_config_t cfg = {.pin_bit_mask = 1ULL << idle_pins[i], .mode = GPIO_MODE_OUTPUT};
+        ESP_ERROR_CHECK(gpio_config(&cfg));
+        gpio_set_level(idle_pins[i], idle_pins[i] == (gpio_num_t)POWER_LED ? 1 : 0);
+        gpio_hold_en(idle_pins[i]);
+        gpio_sleep_sel_dis(idle_pins[i]);
+    }
+#endif
+
     gpio_config_t busy = {.pin_bit_mask = 1ULL << BUSY, .mode = GPIO_MODE_INPUT};
     ESP_ERROR_CHECK(gpio_config(&busy));
     park_panel_pins();
@@ -184,6 +205,246 @@ void note4c_wait_button_press(void) {
     button_waiter = NULL;
 }
 
+static bool ready(void) {
+    // Allow SSD2683 a brief window to assert BUSY low after high-speed SPI commands.
+    esp_rom_delay_us(200);
+    busy_waiter = xTaskGetCurrentTaskHandle();
+    xTaskNotifyStateClear(NULL);
+    gpio_wakeup_enable(BUSY, GPIO_INTR_HIGH_LEVEL);
+    gpio_intr_enable(BUSY);
+    bool ok = gpio_get_level(BUSY) != 0;
+    if (!ok) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BUSY_TIMEOUT_MS));
+        ok = gpio_get_level(BUSY) != 0;
+    }
+    gpio_intr_disable(BUSY);
+    gpio_wakeup_disable(BUSY);
+    busy_waiter = NULL;
+    return ok;
+}
+
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+
+/* --- ZECTRIX NOTE4 Monochrome SSD2683 OTP full + fast partial refresh driver ---
+ * Command sequence adapted from Zectrix Lab's MIT-licensed zectrix_epd component
+ * (https://github.com/itopinion/zectrix-note4-epd-demo, licenses/ZECTRIX-NOTE4-EPD.txt).
+ */
+
+/* Map 4 packed 2-bit NOTE4C inks (BLACK=00, WHITE=01, YELLOW=10, RED=11) into 4 packed
+ * SSD2683 1bpp OTP pixels (BLACK/RED -> 00 black, WHITE/YELLOW -> 01 white). */
+static inline uint8_t bw_pack4(uint8_t b) {
+    return (uint8_t)((b ^ (b >> 1)) & 0x55);
+}
+
+static bool mono_spi_open(bool receive) {
+    spi_bus_config_t bus = {
+        .mosi_io_num = receive ? -1 : MOSI,
+        .miso_io_num = receive ? MOSI : -1,
+        .sclk_io_num = CLK,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = FRAME_CHUNK,
+    };
+    spi_device_interface_config_t dev = {
+        .clock_speed_hz = receive ? 8000000 : 20000000,
+        .mode = 0,
+        .spics_io_num = -1, // Manual CS control matching zectrix_epd
+        .queue_size = 1,
+    };
+    if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return false;
+    if (spi_bus_add_device(SPI3_HOST, &dev, &spi) != ESP_OK) {
+        spi_bus_free(SPI3_HOST);
+        return false;
+    }
+    return true;
+}
+
+static void mono_spi_close(void) {
+    if (spi) {
+        spi_bus_remove_device(spi);
+        spi = NULL;
+    }
+    spi_bus_free(SPI3_HOST);
+}
+
+static bool mono_send_byte(bool data, uint8_t b) {
+    gpio_set_level(DC, data);
+    gpio_set_level(CS, 0);
+    spi_transaction_t tx = {.flags = SPI_TRANS_USE_TXDATA, .length = 8, .tx_data = {b}};
+    esp_err_t err = spi_device_transmit(spi, &tx);
+    gpio_set_level(CS, 1);
+    return err == ESP_OK;
+}
+
+static bool mono_send_bytes(bool data, const uint8_t *buf, size_t len) {
+    gpio_set_level(DC, data);
+    gpio_set_level(CS, 0);
+    spi_transaction_t tx = {.length = len * 8, .tx_buffer = buf};
+    esp_err_t err = spi_device_transmit(spi, &tx);
+    gpio_set_level(CS, 1);
+    return err == ESP_OK;
+}
+
+static bool mono_cmd(uint8_t c) { return mono_send_byte(false, c); }
+static bool mono_arg(uint8_t b) { return mono_send_byte(true, b); }
+
+static bool mono_set_temp_otp(void) {
+    uint8_t temp = 25;
+    if (mono_cmd(0x40) && ready()) {
+        mono_spi_close();
+        if (mono_spi_open(true)) {
+            gpio_set_level(DC, 1);
+            gpio_set_level(CS, 0);
+            spi_transaction_t rx = {.flags = SPI_TRANS_USE_RXDATA, .length = 8};
+            if (spi_device_transmit(spi, &rx) == ESP_OK) temp = rx.rx_data[0];
+            gpio_set_level(CS, 1);
+            mono_spi_close();
+        }
+        if (!mono_spi_open(false)) return false;
+    }
+    uint8_t encoded = 244;
+    if (temp <= 5) encoded = 232;
+    else if (temp <= 10) encoded = 235;
+    else if (temp <= 20) encoded = 238;
+    else if (temp <= 30) encoded = 241;
+    bool ok = mono_cmd(0xE0) && mono_arg(0x02)
+           && mono_cmd(0xE6) && mono_arg(encoded)
+           && mono_cmd(0xA5) && ready();
+    if (ok) pause_ms(10);
+    return ok;
+}
+
+static bool mono_hw_begin(void) {
+    gpio_set_level(PANEL_POWER, 1);
+    pause_ms(10);
+    gpio_set_pull_mode(BUSY, GPIO_PULLUP_ONLY);
+    gpio_set_level(CS, 1);
+    gpio_set_level(DC, 1);
+    if (!mono_spi_open(false)) {
+        park_panel_pins();
+        return false;
+    }
+    gpio_set_level(RESET, 1); pause_ms(10);
+    gpio_set_level(RESET, 0); pause_ms(20);
+    gpio_set_level(RESET, 1); pause_ms(10);
+    bool ok = ready() && mono_cmd(0x00) && mono_arg(0x2F) && mono_arg(0x0E)
+           && mono_cmd(0xE9) && mono_arg(0x01) && ready();
+    if (!ok) {
+        mono_spi_close();
+        park_panel_pins();
+    }
+    return ok;
+}
+
+static bool mono_hw_finish(bool ok) {
+    ok = ok && mono_cmd(0x04) && ready()
+            && mono_cmd(0x12) && mono_arg(0x00) && ready()
+            && mono_cmd(0x02) && mono_arg(0x00) && ready();
+    if (ok) {
+        pause_ms(10);
+        ok = mono_cmd(0x07) && mono_arg(0xA5);
+    }
+    mono_spi_close();
+    park_panel_pins();
+    if (!ok) ESP_LOGE("NOTE4", "Mono display transaction or BUSY timeout; panel rail off");
+    return ok;
+}
+
+static bool mono_full_refresh(const uint8_t *frame) {
+    uint8_t *chunk = heap_caps_malloc(FRAME_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (!chunk) return false;
+    if (!mono_hw_begin()) { free(chunk); return false; }
+
+    bool ok = mono_set_temp_otp() && mono_cmd(0x10);
+    const int stride = SCREEN_W / 4;
+    for (int y = 0; ok && y < SCREEN_H; y += 10) {
+        int rows = (y + 10 <= SCREEN_H) ? 10 : (SCREEN_H - y);
+        for (int r = 0; r < rows; ++r) {
+            const uint8_t *src = frame + (y + r) * stride;
+            uint8_t *dst = chunk + r * stride;
+            for (int i = 0; i < stride; ++i)
+                dst[i] = bw_pack4(src[i]);
+        }
+        ok = mono_send_bytes(true, chunk, (size_t)(rows * stride));
+    }
+    free(chunk);
+    return mono_hw_finish(ok);
+}
+
+static bool mono_partial_refresh(const uint8_t *frame, const uint8_t *prev) {
+    const int stride = SCREEN_W / 4;
+    int min_bx = stride, max_bx = -1, min_y = SCREEN_H, max_y = -1;
+    for (int y = 0; y < SCREEN_H; ++y) {
+        const uint8_t *cur = frame + y * stride;
+        const uint8_t *old = prev + y * stride;
+        for (int bx = 0; bx < stride; ++bx) {
+            if (bw_pack4(cur[bx]) != bw_pack4(old[bx])) {
+                if (bx < min_bx) min_bx = bx;
+                if (bx > max_bx) max_bx = bx;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+    }
+    if (max_bx < min_bx) return true; // Identical in 1bpp mono; skip refresh completely.
+
+    // Align horizontal window to 8-pixel boundaries (2 packed bytes per 8 pixels).
+    int bx_start = min_bx & ~1;
+    int bx_end = (max_bx | 1) + 1;
+    if (bx_end > stride) bx_end = stride;
+    int x0 = bx_start * 4;
+    int x1 = bx_end * 4 - 1;
+    int y0 = min_y, y1 = max_y;
+    int row_bytes = bx_end - bx_start;
+
+    uint8_t *line = heap_caps_malloc((size_t)row_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (!line) return false;
+    if (!mono_hw_begin()) { free(line); return false; }
+
+    bool ok = mono_cmd(0x50) && mono_arg(0x77)
+           && mono_cmd(0xE0) && mono_arg(0x00)
+           && mono_cmd(0xA5) && ready();
+    if (ok) pause_ms(10);
+    const uint8_t win[9] = {
+        (uint8_t)((x0 >> 8) & 0x03), (uint8_t)x0,
+        (uint8_t)((x1 >> 8) & 0x03), (uint8_t)x1,
+        (uint8_t)((y0 >> 8) & 0x03), (uint8_t)y0,
+        (uint8_t)((y1 >> 8) & 0x03), (uint8_t)y1,
+        0x01,
+    };
+    ok = ok && mono_cmd(0x83);
+    for (int i = 0; ok && i < 9; ++i) ok = mono_arg(win[i]);
+    ok = ok && mono_cmd(0x10) && ready();
+
+    for (int y = y0; ok && y <= y1; ++y) {
+        const uint8_t *cur = frame + y * stride + bx_start;
+        const uint8_t *old = prev + y * stride + bx_start;
+        for (int i = 0; i < row_bytes; ++i)
+            line[i] = (uint8_t)((bw_pack4(old[i]) << 1) | bw_pack4(cur[i]));
+        ok = mono_send_bytes(true, line, (size_t)row_bytes);
+    }
+    free(line);
+    return mono_hw_finish(ok);
+}
+
+bool note4c_show(const uint8_t *frame) {
+    return mono_full_refresh(frame);
+}
+
+bool note4c_show_update(const uint8_t *frame, const uint8_t *prev, bool full_refresh) {
+    if (full_refresh || !prev) return mono_full_refresh(frame);
+    return mono_partial_refresh(frame, prev);
+}
+
+bool note4c_frame_differs(const uint8_t *a, const uint8_t *b) {
+    for (size_t i = 0; i < FRAME_BYTES; ++i) {
+        if (bw_pack4(a[i]) != bw_pack4(b[i])) return true;
+    }
+    return false;
+}
+
+#else
+
 static bool send_byte(bool data, uint8_t byte) {
     gpio_set_level(DC, data);
     spi_transaction_t tx = {.flags = SPI_TRANS_USE_TXDATA, .length = 8, .tx_data = {byte}};
@@ -196,32 +457,6 @@ static bool send_bytes(bool data, const uint8_t *bytes, size_t len) {
 }
 static bool command(uint8_t c) { return send_byte(false, c); }
 static bool argument(uint8_t b) { return send_byte(true, b); }
-
-static bool ready(void) {
-    TickType_t start = xTaskGetTickCount();
-    const TickType_t limit = pdMS_TO_TICKS(BUSY_TIMEOUT_MS);
-    pause_ms(10);
-    if (gpio_get_level(BUSY)) return true;
-
-    busy_waiter = xTaskGetCurrentTaskHandle();
-    while (!gpio_get_level(BUSY)) {
-        TickType_t elapsed = xTaskGetTickCount() - start;
-        if (elapsed >= limit) {
-            busy_waiter = NULL;
-            return false;
-        }
-        TickType_t remain = limit - elapsed;
-        TickType_t step = remain < pdMS_TO_TICKS(1000) ? remain : pdMS_TO_TICKS(1000);
-        xTaskNotifyStateClear(NULL);
-        gpio_wakeup_enable(BUSY, GPIO_INTR_HIGH_LEVEL);
-        gpio_intr_enable(BUSY);
-        if (!gpio_get_level(BUSY)) ulTaskNotifyTake(pdTRUE, step);
-        gpio_intr_disable(BUSY);
-        gpio_wakeup_disable(BUSY);
-    }
-    busy_waiter = NULL;
-    return true;
-}
 
 bool note4c_show(const uint8_t *frame) {
     gpio_set_level(PANEL_POWER, 1);
@@ -269,3 +504,15 @@ bool note4c_show(const uint8_t *frame) {
     if (!ok) ESP_LOGE("NOTE4C", "Display transaction or BUSY timeout; panel rail switched off");
     return ok;
 }
+
+bool note4c_show_update(const uint8_t *frame, const uint8_t *prev, bool full_refresh) {
+    (void)prev;
+    (void)full_refresh;
+    return note4c_show(frame);
+}
+
+bool note4c_frame_differs(const uint8_t *a, const uint8_t *b) {
+    return memcmp(a, b, FRAME_BYTES) != 0;
+}
+
+#endif

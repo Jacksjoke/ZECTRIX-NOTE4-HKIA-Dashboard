@@ -1163,10 +1163,15 @@ void screen_weather(uint8_t *fb, const struct airport_weather *weather, const ch
         if (fill < 0) fill = 0;
         if (fill > 166) fill = 166;
         box_outline(fb, 18, 148, 168, 10, 1, BLACK);
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+        if (fill > 0) rect(fb, 19, 149, fill, 8, BLACK);
+        rect(fb, 18 + fill, 145, 3, 16, BLACK);
+#else
         rect(fb, 134, 149, 25, 8, YELLOW);
         rect(fb, 159, 149, 26, 8, RED);
         if (fill > 0) rect(fb, 19, 149, fill, 8, tv >= 33.0f ? RED : BLACK);
         rect(fb, 18 + fill, 145, 3, 16, RED);
+#endif
     } else {
         observation_stamp(fb, 18, 161, 172, temp, weather->failed[AIR_TEMPERATURE], now);
     }
@@ -1181,7 +1186,11 @@ void screen_weather(uint8_t *fb, const struct airport_weather *weather, const ch
         if (hv > 10) hv = 10;
         for (int i = 0; i < 10; ++i) {
             int bx = 18 + i * 17;
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+            enum ink col = i < hv ? BLACK : WHITE;
+#else
             enum ink col = i < hv - 1 ? BLACK : (i == hv - 1 && hv > 0 ? YELLOW : WHITE);
+#endif
             rect(fb, bx, 248, 14, 11, col);
             box_outline(fb, bx, 248, 14, 11, 1, BLACK);
         }
@@ -1225,7 +1234,16 @@ void screen_weather(uint8_t *fb, const struct airport_weather *weather, const ch
         if (gw > 164) gw = 164;
         box_outline(fb, 214, 234, 168, 11, 1, BLACK);
         if (sw > 0) rect(fb, 215, 235, sw, 9, BLACK);
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+        if (gw > sw) {
+            for (int yy = 235; yy < 244; ++yy)
+                for (int xx = 215 + sw; xx < 215 + gw; ++xx)
+                    if (((xx + yy) & 1) == 0) pixel(fb, xx, yy, BLACK);
+            rect(fb, 215 + gw - 1, 235, 1, 9, BLACK);
+        }
+#else
         if (gw > sw) rect(fb, 215 + sw, 235, gw - sw, 9, RED);
+#endif
         label(fb, 214, 260, 240, &f14, BLACK, "0");
         center_label(fb, 298, 260, &f14, BLACK, "30");
         label(fb, 382 - width(&f14, "60 km/h"), 260, 384, &f14, BLACK, "60 km/h");
@@ -1260,7 +1278,11 @@ void screen_welcome(uint8_t *fb) {
 
     // Hero title & concise product subtitle
     center_label(fb, 200, 71, &f27, BLACK, "HKIA Flight Info");
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    center_label(fb, 200, 91, &f14, BLACK, "ZECTRIX NOTE4  |  Live Flights, Maps & Weather");
+#else
     center_label(fb, 200, 91, &f14, BLACK, "ZECTRIX NOTE4C  |  Live Flights, Maps & Weather");
+#endif
 
     // Chek Lap Kok / Lantau Island architectural silhouette (x=30..370, horizon y=210)
     const int base_y = 210;

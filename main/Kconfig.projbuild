@@ -1,0 +1,8 @@
+menu "HKIA Flight Info Board Target"
+    config HKG_BOARD_NOTE4_MONO
+        bool "Target ZECTRIX NOTE4 (Monochrome 4.2\" SSD2683 1bpp + fast partial refresh)"
+        default n
+        help
+            Enable for the monochrome ZECTRIX NOTE4 Developer Kit (PCB v1.0).
+            Leave disabled for the four-color ZECTRIX NOTE4C Developer Kit.
+endmenu

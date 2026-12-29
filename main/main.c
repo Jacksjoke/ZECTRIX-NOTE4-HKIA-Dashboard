@@ -43,6 +43,8 @@ enum {
     SETTINGS_IDLE_MS = 180000,
     LOW_BATT_MV = 3250,
     CRITICAL_BATT_MV = 3150,
+    MONO_MAX_PARTIALS = 10,
+    MONO_SUBPAGE_SECONDS = 30,
 };
 static const int64_t SECOND_US = 1000000;
 static const int64_t SHORT_HOLD_MIN_US = 1 * SECOND_US;
@@ -134,6 +136,9 @@ static struct app_settings settings = {
 };
 static bool auto_paused;
 static int64_t auto_due;
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+static int64_t subpage_due;
+#endif
 static bool settings_open;
 static struct airport_weather weather;
 static int64_t weather_due;
@@ -170,10 +175,34 @@ static int last_airlines_offset(void) {
     return total ? (total - 1) / AIRLINE_ROWS * AIRLINE_ROWS : 0;
 }
 
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+static bool mono_has_subpages(void) {
+    if (page == PAGE_DEPARTURES || page == PAGE_ARRIVALS)
+        return last_offset(&views[selected_flight_board()]) > 0;
+    if (page == PAGE_AIRLINES)
+        return last_airlines_offset() > 0;
+    return false;
+}
+
+static void mono_advance_subpage(void) {
+    if (page == PAGE_DEPARTURES || page == PAGE_ARRIVALS) {
+        struct view *v = &views[selected_flight_board()];
+        int last = last_offset(v);
+        v->first = v->first < last ? v->first + ROWS : 0;
+    } else if (page == PAGE_AIRLINES) {
+        int last = last_airlines_offset();
+        airlines_first = airlines_first < last ? airlines_first + AIRLINE_ROWS : 0;
+    }
+}
+#endif
+
 static void pause_auto_switch(void) {
     if (settings.auto_enabled) {
         auto_paused = true;
         auto_due = esp_timer_get_time() + auto_resume_us();
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+        subpage_due = 0;
+#endif
     }
 }
 
@@ -232,18 +261,38 @@ struct panel {
     unsigned low_batt_streak;
     time_t stamp;
     int64_t last_paint;
+    unsigned partial_count;
+    int last_page;
+    enum airport_map last_map;
+    bool force_full;
 };
 
-static void present_frame(struct panel *p, time_t stamp, bool show_battery) {
+static void present_frame(struct panel *p, time_t stamp, bool show_battery, bool force_full) {
     if (show_battery) screen_battery(p->frame, p->battery);
-    if (p->valid && !memcmp(p->shown, p->frame, FRAME_BYTES)) return;
+    if (p->valid && !note4c_frame_differs(p->shown, p->frame)) return;
     int mv = note4c_battery_mv();
     p->battery = note4c_percent_from_mv(mv);
     if (mv > 0 && mv < LOW_BATT_MV) ++p->low_batt_streak;
     else if (mv > 0) p->low_batt_streak = 0;
     bool shutdown = (mv > 0 && mv < CRITICAL_BATT_MV) || p->low_batt_streak >= 2;
     if (show_battery) screen_battery(p->frame, shutdown ? 0 : p->battery);
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    bool use_full = !p->valid || force_full || p->force_full || p->partial_count >= MONO_MAX_PARTIALS;
+    bool ok = note4c_show_update(p->frame, p->valid ? p->shown : NULL, use_full);
+    if (!ok && !use_full) {
+        ok = note4c_show_update(p->frame, NULL, true);
+        use_full = true;
+    }
+    p->valid = ok;
+    if (p->valid) {
+        p->partial_count = use_full ? 0 : p->partial_count + 1;
+        p->force_full = false;
+    }
+#else
+    (void)force_full;
     p->valid = note4c_show(p->frame);
+    if (p->valid) p->force_full = false;
+#endif
     if (p->valid) {
         memcpy(p->shown, p->frame, FRAME_BYTES);
         p->stamp = stamp;
@@ -257,7 +306,7 @@ static void present_frame(struct panel *p, time_t stamp, bool show_battery) {
 }
 
 static void present(struct panel *p, time_t stamp) {
-    present_frame(p, stamp, true);
+    present_frame(p, stamp, true, false);
 }
 
 static TickType_t wait_until(int64_t due, bool valid) {
@@ -272,7 +321,13 @@ static int64_t update_flights(struct panel *p) {
     struct view *v = &views[b];
     // When a poll (or manual refresh) is due, fetch first so coinciding expirations
     // and network updates complete in a single e-paper refresh.
-    bool polled = esp_timer_get_time() >= v->due;
+    // In AUTO mode, skip a redundant scheduled poll within 90 s of an upcoming main-page switch
+    // (otherwise NOTE4 Mono's 30 s subpage wakeups at t=4:00 would double-poll before t=5:00).
+    int64_t poll_now = esp_timer_get_time();
+    bool skip_pre_switch = !v->manual_refresh && v->schedule.fetched
+                        && settings.auto_enabled && !auto_paused
+                        && auto_due > poll_now && auto_due - poll_now <= 90 * SECOND_US;
+    bool polled = !skip_pre_switch && poll_now >= v->due;
     if (polled) {
         v->error = network_fetch(b, &v->schedule);
         if (v->error) ESP_LOGW("HKG", "%s on board %d", v->error, b);
@@ -288,7 +343,7 @@ static int64_t update_flights(struct panel *p) {
     time_t compare_stamp = p->valid && p->stamp ? p->stamp : latest;
     screen_board(p->frame, b, &v->schedule, v->first, v->error, now, compare_stamp);
     screen_battery(p->frame, p->battery);
-    bool changed = !p->valid || memcmp(p->shown, p->frame, FRAME_BYTES) != 0;
+    bool changed = !p->valid || note4c_frame_differs(p->shown, p->frame);
     int64_t checked_at = esp_timer_get_time();
     bool manual = polled && v->manual_refresh;
     if (polled) {
@@ -301,7 +356,7 @@ static int64_t update_flights(struct panel *p) {
             screen_board_footer(p->frame, &v->schedule, v->first, v->error, now, latest);
         present(p, latest);
     }
-    int64_t wake_at = v->due;
+    int64_t wake_at = skip_pre_switch ? auto_due : v->due;
     time_t next_expiry = flight_next_expiry(&v->schedule);
     if (next_expiry) {
         int64_t expires_at = sampled_at + (next_expiry - now) * SECOND_US - wall.tv_usec;
@@ -329,8 +384,20 @@ static TickType_t update_page(struct panel *p) {
             airlines_first = 0;
         auto_paused = false;
         auto_switched = true;
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+        subpage_due = 0;
+#endif
     }
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    bool subpage_switched = false;
+    if (!auto_switched && settings.auto_enabled && !auto_paused && subpage_due && now_us >= subpage_due) {
+        mono_advance_subpage();
+        subpage_switched = true;
+    }
+#endif
     screen_auto_mode(current_auto_state());
+    if (p->last_page != (int)page) p->force_full = true;
+    if (page == PAGE_MAPS && p->last_map != map) p->force_full = true;
 
     int64_t data_wake_at = 0;
     if (page == PAGE_AIRLINES) {
@@ -365,9 +432,22 @@ static TickType_t update_page(struct panel *p) {
     } else {
         data_wake_at = update_flights(p);
     }
+    if (p->valid) {
+        p->last_page = (int)page;
+        if (page == PAGE_MAPS) p->last_map = map;
+    }
 
     if (settings.auto_enabled && (auto_switched || !auto_due))
         auto_due = esp_timer_get_time() + auto_switch_us();
+
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    if (settings.auto_enabled && !auto_paused && mono_has_subpages()) {
+        if (auto_switched || subpage_switched || !subpage_due)
+            subpage_due = esp_timer_get_time() + MONO_SUBPAGE_SECONDS * SECOND_US;
+    } else {
+        subpage_due = 0;
+    }
+#endif
 
     int64_t wake_at = data_wake_at;
     if (settings.auto_enabled && auto_due) {
@@ -375,6 +455,14 @@ static TickType_t update_page(struct panel *p) {
         if (!wake_at || auto_due < wake_at || auto_due - wake_at <= 90 * SECOND_US)
             wake_at = auto_due;
     }
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    if (settings.auto_enabled && !auto_paused && subpage_due) {
+        // Skip a redundant subpage flip right before an upcoming main-page switch.
+        bool near_page_switch = auto_due && auto_due - subpage_due <= 10 * SECOND_US;
+        if (!near_page_switch && (!wake_at || subpage_due < wake_at))
+            wake_at = subpage_due;
+    }
+#endif
     if (!wake_at) return p->valid ? portMAX_DELAY : pdMS_TO_TICKS(30000);
     return wait_until(wake_at, p->valid);
 }
@@ -397,11 +485,13 @@ static void run_settings(struct panel *panel) {
     int selected = SET_AUTO_ENABLED;
     char ssid[33], ip[16];
     bool connected = false;
+    bool first_paint = true;
 
     for (;;) {
         network_status(ssid, ip, &connected);
         screen_settings(panel->frame, &settings, selected, ssid, ip, connected, time(NULL));
-        present(panel, 0);
+        present_frame(panel, 0, true, first_paint);
+        first_paint = false;
 
         enum action a;
         if (xQueueReceive(keys, &a, pdMS_TO_TICKS(SETTINGS_IDLE_MS)) != pdTRUE)
@@ -452,6 +542,11 @@ static void run_settings(struct panel *panel) {
     settings_open = false;
     auto_paused = false;
     auto_due = 0;
+#ifdef CONFIG_HKG_BOARD_NOTE4_MONO
+    subpage_due = 0;
+#endif
+    panel->force_full = true;
+    panel->last_page = -1;
 }
 
 static int setup_page_count(int networks) {
@@ -461,10 +556,10 @@ static int setup_page_count(int networks) {
 
 static void run_welcome(struct panel *panel) {
     screen_welcome(panel->frame);
-    present_frame(panel, 0, false);
+    present_frame(panel, 0, false, true);
     enum action a;
     while (xQueueReceive(keys, &a, panel->valid ? portMAX_DELAY : pdMS_TO_TICKS(30000)) != pdTRUE) {
-        if (!panel->valid) present_frame(panel, 0, false);
+        if (!panel->valid) present_frame(panel, 0, false, true);
     }
     while (xQueueReceive(keys, &a, 0) == pdTRUE) {}
 }
@@ -478,7 +573,7 @@ static void run_setup(struct panel *panel, bool can_cancel) {
     for (;;) {
         if (index == 0) screen_setup(panel->frame, ssid, password);
         else screen_networks(panel->frame, &list, (index - 1) * NETWORK_ROWS, failed);
-        present(panel, 0);
+        present_frame(panel, 0, true, true);
         enum action a;
         if (xQueueReceive(keys, &a, panel->valid ? portMAX_DELAY : pdMS_TO_TICKS(30000)) != pdTRUE)
             continue;
@@ -529,7 +624,14 @@ void app_main(void) {
     BaseType_t started = xTaskCreate(read_keys, "buttons", 2048, NULL, 4, NULL);
     ESP_ERROR_CHECK(started == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
-    struct panel panel = {.frame = frame, .shown = shown, .battery = -1};
+    struct panel panel = {
+        .frame = frame,
+        .shown = shown,
+        .battery = -1,
+        .last_page = -1,
+        .last_map = MAP_GATES,
+        .force_full = true,
+    };
     wifi_config_t station = {0};
     bool has_station = network_load(&station);
     bool setup_requested = setup_button || network_take_setup_request();
