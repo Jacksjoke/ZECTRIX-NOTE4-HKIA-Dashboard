@@ -2,9 +2,14 @@
 
 All notable changes to **HKIA Flight Info** (`ZECTRIX-NOTE4C-HKIA-Dashboard`) are documented in this file.
 
-## [3.0.0] - 2026-12-18
+## [3.0.0] - 2026-12-29
 
 ### Added
+- **ZECTRIX NOTE4 Monochrome Dual-Target Support (`CONFIG_HKG_BOARD_NOTE4_MONO`):** Shared codebase now builds both `NOTE4C-HKG-v3.0.0.bin` (4-color) and `NOTE4-HKG-v3.0.0.bin` (1bpp monochrome) while keeping the exact `400 × 300` graphic layout:
+  - Implemented the NOTE4 SSD2683 1bpp OTP driver (`20 MHz` SPI writes, 3-wire SPI temperature-compensated OTP full refresh ~1.5 s, and 8-pixel-aligned windowed partial refresh ~0.5 s) adapted from Zectrix Lab's MIT-licensed `zectrix_epd` (`licenses/ZECTRIX-NOTE4-EPD.txt`).
+  - Added **30-second automatic subpage cycling** on `PAX DEP`, `PAX ARR`, and `AIRLINES` in `AUTO` mode using fast partial refresh (pauses cleanly on any manual button press, skips wakeups on single-subpage boards, and promotes every 10th consecutive partial to a full anti-ghosting refresh with full-refresh error fallback).
+  - Explicitly holds unused NOTE4 peripheral rails OFF across automatic light sleep (`POWER_LED` GPIO3 HIGH, `NFC_POWER` GPIO21 LOW, `AUDIO_POWER` GPIO42 LOW, `AUDIO_PA` GPIO46 LOW).
+  - Adjusted Weather gauges for crisp 1bpp clarity (clean black temperature fill, solid black humidity blocks, 50% hatched wind gust extension), `ZECTRIX NOTE4` Welcome subtitle, and `NOTE4-HKG/3.0` User-Agent.
 - **First-Time Install Welcome Index Poster (`screen_welcome`):** Minimalist double-framed poster displayed once on fresh installation before Wi-Fi is configured, featuring the `[HKG]` aviation wings crest, custom Chek Lap Kok / Lantau skyline silhouette (climbing jet, Sky Bridge, Terminal 1 vaulted concourse, ATC Tower, Terminal 2), `Press any button to start setup` CTA pill, and `V3.0.0` tag. Waits in Wi-Fi-OFF light sleep without overlaying the dashboard battery widget.
 - **Automatic Live Page Cycling (`AUTO`):** Rotates `PAX DEP → PAX ARR → AIRLINES → WEATHER → PAX DEP` automatically every `5 min` by default (configurable `3 / 5 / 10 / 15 min`), auto-pauses on manual button activity for `10 min` (configurable `5 / 10 / 15 min`), displays live masthead state badges (solid yellow `AUTO` = active, hollow yellow-bordered `AUTO` = paused), and applies a 90 s anti-double-refresh coalescing guard before upcoming switches.
 - **On-Device Interactive Settings Menu (`screen_settings`):** Opened from any page via **Hold `OK` ≥ 10 s** (triggers live at 10 s while held, with release disarmed). Provides card-based vector-icon controls for:
@@ -22,7 +27,7 @@ All notable changes to **HKIA Flight Info** (`ZECTRIX-NOTE4C-HKIA-Dashboard`) ar
   - Renamed all on-screen `Front` / `FRONT` prompts to **`OK`** (`[OK] Select`, `[Hold OK] Back`, `OK Transport >`, `OK Gates >`, `Hold OK Refresh`, `OK Scan`).
   - Scoped `Hold OK 1–5 s` on the dashboard to **HKO Weather live refresh** (and Save & Back in Settings / Cancel in Wi-Fi QR setup), with safe dead zones (`5–10 s` on `OK`, `> 5 s` on `UP`/`DOWN`) to prevent accidental refreshes or page flips on cancelled holds.
   - Moved Auto-Switch ON/OFF exclusively into the Settings menu; updated HTTP `User-Agent` to `NOTE4C-HKG/3.0` and `PROJECT_VER` to `3.0.0`.
-- **Battery impact verified via 24-hour discrete-event simulation:** Confirmed `V3.0.0` default 5-minute Auto-Switch draws nearly identical daily energy (`+0.4% to +2.8%`, `~9.1–15.3 days` estimated on NOTE4C's `2,000 mAh` cell) compared with manual `PAX DEP`, as 42% fewer HTTPS polls offset extra e-paper refreshes.
+- **Battery impact verified via 24-hour discrete-event simulation:** Added a 90 s pre-switch poll guard inside `update_flights()` so 30 s subpage wakeups on NOTE4 Monochrome never trigger a wasted second HTTPS fetch right before a main-page switch (-40% HTTP fetches). Confirmed **NOTE4 Monochrome** achieves **~9.7–16.7 days** even with 30 s live subpage flips (`2,232` updates/day), outlasting **NOTE4C** (**~8.9–15.5 days**) on the same `2,000+ mAh` cell.
 
 ### Fixed
 - **Intermittent `INVALID AIRPORT DATA` on HKIA feeds:** Replaced incremental TCP-chunk ROM `tinfl_decompress` (which could trigger miniz v9.1.15 bit-buffer rewind errors near the 8-byte RFC 1952 trailer) with contiguous PSRAM compressed buffering (~21 KB) + single-pass `flags = 0` decompression, 1 automatic retry on transient transfer/parse failures, and temporary `WIFI_PS_MIN_MODEM` during active TLS fetches.

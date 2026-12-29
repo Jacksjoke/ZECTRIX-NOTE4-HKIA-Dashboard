@@ -2,9 +2,9 @@
 
 [English](README.md) · **繁體中文** · [更新日誌 (Changelog)](CHANGELOG.md)
 
-**ZECTRIX NOTE4C 韌體 V3.0.0 版本。** 直接透過 HTTPS 讀取香港國際機場（HKIA）及香港天文台（HKO）公開數據，**無須任何 API Key 或帳號**，在 400 × 300 四色（黑、白、黃、紅）電子紙螢幕上即時顯示離港／抵港航班、航空公司登機櫃位分段、三跑道系統（3RS）機場閘口及香港公共交通圖、以及赤鱲角機場即時天氣。
+**ZECTRIX NOTE4C（四色）及 ZECTRIX NOTE4（黑白單色）雙版本韌體 V3.0.0。** 直接透過 HTTPS 讀取香港國際機場（HKIA）及香港天文台（HKO）公開數據，**無須任何 API Key 或帳號**，在 `400 × 300` 電子紙螢幕（NOTE4C 四色／NOTE4 黑白單色快刷）上即時顯示離港／抵港航班、航空公司登機櫃位分段、三跑道系統（3RS）機場閘口及香港公共交通圖、以及赤鱲角機場即時天氣。
 
-首次燒錄開機將顯示極簡 **赤鱲角天際線歡迎頁（Welcome Index）**；完成 Wi-Fi 設定後，裝置預設開啟 **PAX DEP（離港航班）** 並啟用 **自動輪播（Auto-Switch）**（每 5 分鐘自動循環 `PAX DEP → PAX ARR → AIRLINES → WEATHER`，手動操作後自動暫停 10 分鐘再恢復）。隨時長按 **OK 鍵 10 秒** 即可開啟**機身互動設定選單（Settings）**。所有時間均採用香港時間（UTC+8）。
+首次燒錄開機將顯示極簡 **赤鱲角天際線歡迎頁（Welcome Index）**；完成 Wi-Fi 設定後，裝置預設開啟 **PAX DEP（離港航班）** 並啟用 **自動輪播（Auto-Switch）**（每 5 分鐘自動循環 `PAX DEP → PAX ARR → AIRLINES → WEATHER`，手動操作後自動暫停 10 分鐘再恢復；**NOTE4 黑白版**更支援 `PAX DEP`／`PAX ARR`／`AIRLINES` 每 **30 秒**快速局部刷新自動翻閱所有子頁）。隨時長按 **OK 鍵 10 秒** 即可開啟**機身互動設定選單（Settings）**。所有時間均採用香港時間（UTC+8）。
 
 | 頁面 | 顯示內容 |
 | --- | --- |
@@ -19,28 +19,38 @@
 
 ![首次安裝歡迎頁與機身設定選單](previews/welcome-settings.png)
 
-[下載韌體 V3.0.0（`NOTE4C-HKG-v3.0.0.bin`）](firmware/NOTE4C-HKG-v3.0.0.bin?raw=1) · [最新版連結（`NOTE4C-HKG.bin`）](firmware/NOTE4C-HKG.bin?raw=1) · [歡迎頁與設定介面](previews/welcome-settings.png) · [航空公司櫃位頁](previews/airlines-page.png) · [三跑道機場及公共交通圖](previews/airport-maps.png) · [機身 Wi-Fi 設定畫面](previews/wifi-setup-example.png)
+![ZECTRIX NOTE4 黑白單色版 V3.0.0 實機畫面預覽](previews/note4-mono-preview.png)
+
+**下載韌體：** [NOTE4C 四色版（`NOTE4C-HKG-v3.0.0.bin`）](firmware/NOTE4C-HKG-v3.0.0.bin?raw=1) · [NOTE4 黑白版（`NOTE4-HKG-v3.0.0.bin`）](firmware/NOTE4-HKG-v3.0.0.bin?raw=1) · [歡迎頁與設定介面](previews/welcome-settings.png) · [NOTE4 黑白預覽](previews/note4-mono-preview.png) · [航空公司櫃位頁](previews/airlines-page.png) · [三跑道機場及公共交通圖](previews/airport-maps.png) · [機身 Wi-Fi 設定畫面](previews/wifi-setup-example.png)
 
 ## 燒錄韌體
 
-適用於 **ZECTRIX NOTE4C 四色開發套件（PCB v1.0，ESP32-S3 N16R8 + SSD2683 面板）**。首次安裝前建議先備份原機 16 MiB Flash。
+> **重要提示：** **NOTE4C（四色）** 與 **NOTE4（黑白單色）** 使用不同的 SSD2683 驅動波形及韌體檔，**切勿混刷**——四色版請刷 `NOTE4C-HKG-v3.0.0.bin`，黑白版請刷 `NOTE4-HKG-v3.0.0.bin`。
+
+適用於 **ZECTRIX NOTE4C 四色開發套件** 及 **ZECTRIX NOTE4 黑白單色開發套件**（均為 PCB v1.0、ESP32-S3 N16R8 + 4.2 吋 `400 × 300` SSD2683 電子紙）。首次安裝前建議先備份原機 16 MiB Flash。
 
 1. 以支援數據傳輸的 USB-C 線連接電腦，將 `PORT` 替換為實際序列埠（macOS 如 `/dev/cu.usbmodem…`，Windows 如 `COM4`）：
 
    ```sh
-   python3 -m esptool --chip esp32s3 --port PORT read-flash 0x0 0x1000000 note4c-original.bin
-   python3 -m esptool --chip esp32s3 --port PORT verify-flash 0x0 note4c-original.bin
+   python3 -m esptool --chip esp32s3 --port PORT read-flash 0x0 0x1000000 note4-original.bin
+   python3 -m esptool --chip esp32s3 --port PORT verify-flash 0x0 note4-original.bin
    ```
 
-2. **網頁燒錄器（推薦）：** 以桌面版 Chrome 或 Edge 開啟 [ZECTRIX 韌體更新工具](https://www.zectrix.com/en/firmware-updater.html)，選擇 **`firmware/NOTE4C-HKG-v3.0.0.bin`**（或 `NOTE4C-HKG.bin`），首次安裝請取消勾選 **Keep device settings**，確認地址為 **`0x0000`** 後刷寫並重新啟動。
+2. **網頁燒錄器（推薦）：** 以桌面版 Chrome 或 Edge 開啟 [ZECTRIX 韌體更新工具](https://www.zectrix.com/en/firmware-updater.html)，選擇對應機型檔案（NOTE4C 選 **`firmware/NOTE4C-HKG-v3.0.0.bin`**；NOTE4 黑白版選 **`firmware/NOTE4-HKG-v3.0.0.bin`**），首次安裝請取消勾選 **Keep device settings**，確認地址為 **`0x0000`** 後刷寫並重新啟動。
 3. **命令列燒錄（`esptool`）：**
 
    ```sh
+   # ZECTRIX NOTE4C（四色版）
    python3 -m esptool --chip esp32s3 --port PORT --baud 460800 write-flash 0x0 firmware/NOTE4C-HKG-v3.0.0.bin
+
+   # ZECTRIX NOTE4（黑白單色版）
+   python3 -m esptool --chip esp32s3 --port PORT --baud 460800 write-flash 0x0 firmware/NOTE4-HKG-v3.0.0.bin
    ```
 
-- **檔案大小：** `1,080,912` bytes（`1,055.6 KB`）
-- **SHA-256：** `94fcd3b1ce370b6116e123a01a9cd1b076212e4210623a630f44fbc4a7b34072`
+| 適用機型 | 韌體檔案 | 大小 | SHA-256 |
+| --- | --- | ---: | --- |
+| **ZECTRIX NOTE4C（四色）** | [`firmware/NOTE4C-HKG-v3.0.0.bin`](firmware/NOTE4C-HKG-v3.0.0.bin?raw=1) (`NOTE4C-HKG.bin`) | `1,080,976` B (`1,055.6 KB`) | `d2c6f9522c3aa0c4788ff036119db7f413e7719839f501272306cb980e97fe30` |
+| **ZECTRIX NOTE4（黑白單色）** | [`firmware/NOTE4-HKG-v3.0.0.bin`](firmware/NOTE4-HKG-v3.0.0.bin?raw=1) (`NOTE4-HKG.bin`) | `1,082,656` B (`1,057.3 KB`) | `18f9c42b4e370e6d8958f68ee44a5fec1e08e75c85dde4c64880426941213c3e` |
 
 ## 按鍵操作
 
@@ -59,6 +69,7 @@
 
 ## V3.0.0 核心更新重點
 
+- **新增 ZECTRIX NOTE4 黑白單色開發板雙目標支援：** 保留原版 `400 × 300` 視覺排版，針對 NOTE4 黑白版實作 SSD2683 OTP 20 MHz SPI 驅動（支援面板溫度補償 ~1.5 秒全刷與 ~0.5 秒 8 像素對齊區域局部快刷、每 10 次局刷自動全刷防殘影）、`PAX DEP`／`PAX ARR`／`AIRLINES` 每 **30 秒自動子頁輪播**、90 秒換頁前防重複抓網保護，以及輕度睡眠下強制關閉閒置電源軌（`LED`/`NFC`/`Audio`/`PA`）。
 - **首次安裝歡迎封面頁：** 專為全新安裝設計的極簡雙框封面，繪製赤鱲角天際線（起飛客機、天際走廊、T1 波浪穹頂、空管指揮塔及 T2），於 Wi-Fi 關閉輕度睡眠下待機，按任意鍵即啟動 Wi-Fi QR 配網。
 - **自動頁面輪播（Auto-Switch）：** 預設每 5 分鐘自動切換 `PAX DEP → PAX ARR → AIRLINES → WEATHER`，手動操作後自動暫停 10 分鐘再恢復，頂部顯示實心黃底 `AUTO`（運作中）或空心黃框 `AUTO`（已暫停）徽章，並內置 90 秒合併刷新保護避免重複重繪。
 - **機身互動設定介面（Settings）：** 長按 `OK` 10 秒即可於裝置上直接開關自動輪播、自訂輪播間隔（`3/5/10/15 分鐘`）與手動暫停恢復時間（`5/10/15 分鐘`）、立即同步 HKIA／HKO 數據、免戳 RESET 啟動 Wi-Fi QR 配網及檢視目前連線之 SSID 與 IP，所有設定寫入 NVS 永久保存。
@@ -66,23 +77,28 @@
 - **直覺化 `OK` 按鍵統一與雙向子頁翻頁：** 全機提示文字由 `Front` 統一改為 **`OK`**；新增長按 `UP`/`DOWN` `1–5 秒` 於航班及航空公司頁進行上下子頁翻頁，長按 `OK` `1–5 秒` 即時重新整理天文台天氣。
 - **網絡穩定性、校時與 USB 連線強化：** 改用 PSRAM 連續緩衝區作 ROM gzip 解壓並加入自動重試及下載期間暫降 Wi-Fi 省電延遲，徹底杜絕偶發性 `INVALID AIRPORT DATA`；放寬跨午夜及昨日殘餘航班容錯；修正天文台 `304` Keep-Alive 連線並縮短天氣輪詢至 5 分鐘（數據錯開時 60 秒自動重試）；透過每次 HTTPS `Date:` 標頭自動消除輕度睡眠時鐘漂移，並啟用 `CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION` 確保接駁電腦時 USB 序列埠保持暢通（拔線使用電池時維持完整省電睡眠）。
 
-## 預估電池續航（24 小時事件模擬，2,000 mAh 電池）
+## 預估電池續航（24 小時事件模擬，2,000+ mAh 電池）
 
-| 使用模式 | 每日耗電對比手動離港頁 | 預估續航（2,000 mAh 電池） | 說明 |
-| --- | --- | --- | --- |
-| **`V3.0.0` 自動輪播（預設 5 分鐘）** | **+0.4% 至 +2.8%** *(幾乎持平)* | **約 9.1 – 15.3 天** | HTTPS 抓取次數減少 42%，抵銷額外翻頁耗電 |
-| **`V3.0.0` 自動輪播（10 分鐘間隔）** | **-5% 至 -7%** | **約 9.7 – 16.2 天** | 可於機身設定選單調整 |
-| **`V3.0.0` 手動固定航班頁**（關閉自動輪播） | 基準（`0%`） | **約 9.3 – 15.4 天** | 每 4 分鐘 gzip + ETag 更新 |
-| **`V3.0.0` 手動固定天氣頁**（關閉自動輪播） | **-22% 至 -28%** | **約 12 – 20 天** | 每 5 分鐘 Keep-Alive + `304` ETag 更新 |
-| **`V3.0.0` 離線地圖／航空公司頁**（關閉自動輪播） | Wi-Fi 自動休眠 | **約 20 – 28+ 天** | 閒置時停用 Wi-Fi |
+| 機型及使用模式 | 每日刷新（全刷／局刷／HTTP） | 預估續航（2,000 mAh 電池） | 說明 |
+| --- | --- | ---: | --- |
+| **NOTE4 黑白版 · 自動輪播（5 分鐘 + 30 秒子頁）** | `288 / 1,944 / 216` | **約 9.7 – 16.7 天** | ~0.5 秒超快局部刷新 + 90 秒換頁前防重複抓網 |
+| **NOTE4 黑白版 · 手動固定航班頁**（關閉自動輪播） | `33 / 327 / 360` | **約 9.7 – 16.9 天** | 每 4 分鐘 gzip + ETag 更新 |
+| **NOTE4 黑白版 · 離線地圖頁**（Wi-Fi 關閉） | `1 / 0 / 0` | **約 30.8 – 51.4 天** | 停用 Wi-Fi 並鎖定關閉 LED／NFC／Audio／PA |
+| **NOTE4C 四色版 · 自動輪播（預設 5 分鐘）** | `288 / 0 / 216` | **約 8.9 – 15.5 天** | 12 秒四色全刷，HTTPS 抓取減少 40% |
+| **NOTE4C 四色版 · 手動固定航班頁**（關閉自動輪播） | `187 / 0 / 358` | **約 9.3 – 15.4 天** | 每 4 分鐘 gzip + ETag 更新 |
 
-> 註：上述為根據 902 班 HKIA 真實每日航班進行之 24 小時模擬推算值；實體 NOTE4C 硬件放電實測時間會因 Wi-Fi 訊號強度與電池健康度而異。
+> 註：上述為根據 902 班 HKIA 真實每日航班進行之 24 小時模擬推算值；實體硬件放電實測時間會因 Wi-Fi 訊號強度與電池健康度而異。
 
 ## 從原始碼編譯
 
 使用 **ESP-IDF v5.5.3** 啟動環境後於專案根目錄執行：
 
 ```sh
+# 編譯 ZECTRIX NOTE4C（四色版，預設）
 idf.py build
 idf.py merge-bin -o "$(pwd)/firmware/NOTE4C-HKG-v3.0.0.bin"
+
+# 編譯 ZECTRIX NOTE4（黑白單色版）
+idf.py -B build_note4 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.note4" -DSDKCONFIG=build_note4/sdkconfig build
+idf.py -B build_note4 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.note4" -DSDKCONFIG=build_note4/sdkconfig merge-bin -o "$(pwd)/firmware/NOTE4-HKG-v3.0.0.bin"
 ```

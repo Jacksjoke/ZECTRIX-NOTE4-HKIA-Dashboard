@@ -1,4 +1,5 @@
 /build/
+/build_note4/
 /sdkconfig
 /sdkconfig.old
 /managed_components/
